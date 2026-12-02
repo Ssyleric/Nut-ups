@@ -1,7 +1,7 @@
 #!/bin/bash
 
 LOGFILE="/var/log/ups-shutdown.log"
-WEBHOOK="https://discord.com/api/webhooks/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+WEBHOOK="<WEBHOOK_URL>"
 SIMULATION=false  # ✅ mode production (⚠️ coupe vraiment les VMs et le serveur)
 
 send_discord() {
@@ -18,7 +18,7 @@ send_log_discord() {
 }
 
 send_discord_onbatt() {
-  UPS_DATA=$(upsc eaton@localhost 2>/dev/null)
+  UPS_DATA=$(upsc apc@localhost 2>/dev/null)
 
   BATTERY_CHARGE=$(echo "$UPS_DATA" | grep '^battery.charge:' | awk '{print $2}')
   RUNTIME=$(echo "$UPS_DATA" | grep '^battery.runtime:' | awk '{print $2}')
@@ -50,12 +50,12 @@ EOF
 }
 
 check_runtime_warning() {
-  UPS_DATA=$(upsc eaton@localhost 2>/dev/null)
+  UPS_DATA=$(upsc apc@localhost 2>/dev/null)
   RUNTIME=$(echo "$UPS_DATA" | grep '^battery.runtime:' | awk '{print $2}')
   BATTERY_CHARGE=$(echo "$UPS_DATA" | grep '^battery.charge:' | awk '{print $2}')
   MODEL=$(echo "$UPS_DATA" | grep '^device.model:' | cut -d ':' -f2- | sed 's/^ *//')
 
-  if [[ "$RUNTIME" -lt 300 ]]; then
+  if [[ "$RUNTIME" -lt 750 ]]; then
     MESSAGE="⚠️ *$(hostname)* — autonomie UPS **trop faible** malgré batterie à ${BATTERY_CHARGE}%\nModèle: $MODEL\n⏳ Autonomie estimée : ${RUNTIME} sec"
     jq -n --arg content "$MESSAGE" '{content: $content}' |
     curl -s -H "Content-Type: application/json" -X POST -d @- "$WEBHOOK" > /dev/null
