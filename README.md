@@ -1,78 +1,79 @@
-# 🔋 Protection Proxmox via Onduleur EATON Ellipse PRO avec NUT
+# 🔋 Proxmox protection with an APC Smart-UPS 750 and NUT
 
-## ✅ Objectif
+## ✅ Purpose
 
-Assurer un **arrêt automatique propre** de toutes les VMs puis du serveur **Proxmox VE** en cas de coupure de courant, en s'appuyant sur l'onduleur **EATON Ellipse PRO USB** et le logiciel **NUT (Network UPS Tools)**.
-
----
-
-## ⚡ Composants
-
-* **UPS** : EATON Ellipse PRO 850 VA (USB)
-* **Hôte Proxmox VE** (relié physiquement via USB)
-* **Logiciel** : `nut`, `nut-client`, `jq`
-* **Notifications** : Webhook Discord
-* **Scripts personnalisés** : `/etc/nut/upssched-cmd.sh`
+Ensure a **clean automatic shutdown** of all VMs, then of the **Proxmox VE** server, during a power outage. The setup uses the **APC Smart-UPS 750 (USB)** and **NUT (Network UPS Tools)**.
 
 ---
 
-## 📅 Fonctionnement
+## ⚡ Components
 
-| Événement                       | Action                                                       |
+* **UPS**: APC Smart-UPS 750 (USB), NUT name `apc`
+* **Proxmox VE host** (connected by USB, NUT server)
+* **Proxmox Backup Server** (NUT client, plugged into the same UPS)
+* **Software**: `nut`, `nut-client`, `jq`
+* **Notifications**: Discord webhook
+* **Custom scripts**: `/etc/nut/upssched-cmd.sh`
+
+---
+
+## 📅 How it works
+
+| Event | Action |
 | ------------------------------- | ------------------------------------------------------------ |
-| Passage sur batterie (`onbatt`) | Envoie un message Discord avec état complet de l'UPS         |
-| Retour secteur (`online`)       | Message Discord "Retour secteur"                             |
-| Batterie faible (`shutdown`)    | Arrêt propre des VMs (via `qm shutdown`) puis du serveur PVE |
+| On battery (`onbatt`) | Sends a Discord message with the full UPS state |
+| Mains back (`online`) | Discord message "Retour secteur" |
+| Low battery (`shutdown`) | Clean shutdown of the VMs (with `qm shutdown`), then of the PVE server |
 
 ---
 
-## 🔧 Installation & configuration
+## 🔧 Installation and configuration
 
-### 1. Installer les paquets
+### 1. Install the packages
 
 ```bash
 apt update -y && apt install -y nut jq
 ```
 
-### 2. Détection de l'UPS (via USB)
+### 2. UPS detection (USB)
 
 ```bash
 nut-scanner -U
 ```
 
-Confirmer que le modèle EATON est bien détecté.
+Confirm that the APC model is detected.
 
-### 3. Fichiers de configuration NUT
+### 3. NUT configuration files
 
 #### `/etc/nut/ups.conf`
 
 ```ini
-[eaton]
-  driver = usbhid-ups
-  port = auto
-  vendorid = 0463
-  productid = FFFF
-  desc = "Onduleur EATON Ellipse PRO"
+[apc]
+    driver = usbhid-ups
+    port = auto
+    desc = "APC Smart-UPS 750"
 ```
 
 #### `/etc/nut/nut.conf`
 
 ```ini
-MODE=standalone
+MODE=netserver
 ```
+
+The PVE host is the NUT server (`netserver`). The PBS host is a NUT client (`netclient`) on the same UPS. The PBS client configuration is not part of this repository.
 
 #### `/etc/nut/upsd.users`
 
 ```ini
 [monuser]
-  password = secret
-  upsmon master
+    password = <PASSWORD>
+    upsmon master
 ```
 
 #### `/etc/nut/upsmon.conf`
 
 ```ini
-MONITOR eaton@localhost 1 monuser secret master
+MONITOR apc@localhost 1 monuser <PASSWORD> master
 NOTIFYCMD /sbin/upssched
 ```
 
@@ -88,24 +89,28 @@ AT COMMOK * EXECUTE online
 AT LOWBATT * EXECUTE shutdown
 ```
 
+### 4. Thresholds
+
+The UPS reports `battery.runtime.low` = 600 s (`upsc apc@localhost battery.runtime.low`). The runtime warning of `upssched-cmd.sh` is sent below 750 s, so before this level.
+
 ---
 
 ## 🔢 Script `/etc/nut/upssched-cmd.sh`
 
-### Fonctions incluses :
+### Included functions:
 
-* Lecture de l'état de l'UPS via `upsc`
-* Log local horodaté `/var/log/ups-shutdown.log`
-* Notification Webhook Discord (format Markdown)
-* Arrêt propre de toutes les VMs via `qm shutdown`
-* Attente de l'extinction totale avant `shutdown -h now`
+* Reading the UPS state with `upsc`
+* Timestamped local log `/var/log/ups-shutdown.log`
+* Discord webhook notification (Markdown format)
+* Clean shutdown of all VMs with `qm shutdown`
+* Wait for the complete shutdown of the VMs before `shutdown -h now`
 
-### Sécurité :
+### Safety:
 
-Le script contient une variable `SIMULATION=false` pour activer le mode production.
-Si mise à `true`, aucun arrêt ne sera réellement effectué (mode test).
+The script contains a `SIMULATION=false` variable for the production mode.
+If it is set to `true`, no real shutdown is performed (test mode).
 
-### Autorisations
+### Permissions
 
 ```bash
 chmod +x /etc/nut/upssched-cmd.sh
@@ -113,46 +118,46 @@ chmod +x /etc/nut/upssched-cmd.sh
 
 ---
 
-## 🚀 Notifications Discord
+## 🚀 Discord notifications
 
-Chaque événement envoie un message via Webhook (texte ou bloc `markdown`).
+Each event sends a message through the webhook (text or `markdown` block). The message text is in French, as in the script.
 
-Exemple `onbatt` :
+Example `onbatt`:
 
 ```markdown
-🔕 pve est passé sur batterie à 2025-07-29 09:10:22
+⚠️ *pve* est passé sur **batterie** à **2025-07-29 09:10:22** 🔋
 ```
 
 ```
-🖥️ Modèle : Ellipse PRO 850
-🔋 Charge batterie : 46 %
-⏳ Autonomie estimée : 168 sec
-⚡ Charge appliquée : 47 %
-🔌 Entrée : 237.0 V → ⚡ Sortie : 234.0 V
-🔋 Puissance : 261 VA
-💡 Statut UPS : OL
+🖥️ Modèle : Smart-UPS 750
+🔋 Charge batterie : <battery.charge> %
+⏳ Autonomie estimée : <battery.runtime> sec
+⚡ Charge appliquée : <ups.load> %
+🔌 Entrée : <input.voltage> V → ⚡ Sortie : <output.voltage> V
+🔋 Puissance : <ups.power> VA
+💡 Statut UPS : <ups.status>
 ```
 
 ---
 
-## 🛡️ Test manuel sans danger
+## 🛡️ Safe manual test
 
 ```bash
 /etc/nut/upssched-cmd.sh onbatt
 ```
 
-Permet de vérifier les logs + Discord sans exécuter d'arrêt.
+This checks the logs and Discord without running any shutdown.
 
 ---
 
-## 🔺 Bascule en production
+## 🔺 Switch to production
 
 ```bash
 nano /etc/nut/upssched-cmd.sh
-# Remplacer : SIMULATION=true --> SIMULATION=false
+# Replace: SIMULATION=true --> SIMULATION=false
 ```
 
-Puis redémarrer NUT :
+Then restart NUT:
 
 ```bash
 systemctl restart nut-server
@@ -163,9 +168,9 @@ systemctl restart nut-client
 
 ## 📄 Log
 
-Fichier log local : `/var/log/ups-shutdown.log`
-Contient tous les événements UPS avec horodatage.
+Local log file: `/var/log/ups-shutdown.log`
+It contains all UPS events with timestamps.
 
 ---
 
-## 💼 Auteur : Ssyleric — 2025-07-29
+## 💼 Author: Ssyleric, 2025-07-29. Updated for the APC Smart-UPS 750: 2026-12-02.
